@@ -710,12 +710,17 @@ impl<'a> RoomEventCacheStateLockWriteGuard<'a> {
         }
 
         // `remove_events_by_position` is responsible of sorting positions.
-        self.state
-            .room_linked_chunk
-            .remove_events_by_position(
-                in_memory_events.into_iter().map(|(_event_id, position)| position).collect(),
-            )
-            .expect("failed to remove an event");
+        if let Err(err) = self.state.room_linked_chunk.remove_events_by_position(
+            in_memory_events.into_iter().map(|(_event_id, position)| position).collect(),
+        ) {
+            // Robrix patch: do NOT panic the event-cache worker when a position is
+            // stale/invalid. This was an `.expect("failed to remove an event")` that
+            // crashed the whole sync worker (`InvalidItemIndex`) whenever a homeserver
+            // produced an inconsistent event graph (observed with palpo: a room created
+            // with incomplete `auth_events`). Log and continue with a possibly-incomplete
+            // dedup instead of taking down live sync for every room.
+            warn!("failed to remove an event by position during dedup, skipping: {err:?}");
+        }
 
         self.propagate_changes().await
     }
